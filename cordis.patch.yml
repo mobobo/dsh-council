@@ -1,0 +1,8 @@
+# dsh-council bundle patch: insert the council plugin row.
+# config: {} uses the built-in default doctors (sol / astra / fable) and
+# councilDir ~/.dsh/council. Override `doctors`, `councilDir`, or `maxRounds`
+# in your profile patch layer when a different roster is needed.
+- insert:
+    - id: dsh-council
+      name: dsh-council
+      config: {}

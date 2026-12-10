@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Multi-party council",
+    "description": "Convene external reviewer CLIs as a multi-party council: independent first-round opinions, adversarial rounds where doctors answer each other, and a chair-led synthesis by the host agent. Every council call renders as a card in the conversation (send time, live status, per-round statements), and the standalone /dsh-council/live page stays available.",
+    "detail": "docs/DETAIL.md"
+  }
+}
