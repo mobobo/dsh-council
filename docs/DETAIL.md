@@ -165,7 +165,7 @@ council(action="show", id="...")
 | 名字 | 命令 | 模型 | 超时 |
 |---|---|---|---|
 | `sol` | `codex exec` | `gpt-6.2-sol`（xhigh） | 15 分钟 |
-| `astra` | `codex exec` | `gpt-6.2-astra`（xhigh） | 15 分钟 |
+| `astra` | `codex exec` | `gpt-6.3-astra`（xhigh） | 15 分钟 |
 | `fable` | `claude -p` | `claude-fable-5-2`（xhigh） | 30 分钟 |
 
 ## 配置

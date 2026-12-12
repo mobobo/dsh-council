@@ -86,7 +86,7 @@ agent：闭会 + 主持人综合（共识 / 分歧 / 裁决建议）
 | 名字 | 命令 | 模型 | 超时 |
 |---|---|---|---|
 | `sol` | `codex exec` | `gpt-6.2-sol`（xhigh） | 900s |
-| `astra` | `codex exec` | `gpt-6.2-astra`（xhigh） | 900s |
+| `astra` | `codex exec` | `gpt-6.3-astra`（xhigh） | 900s |
 | `fable` | `claude -p` | `claude-fable-5-2`（xhigh） | 1800s |
 
 在 profile 的 patch 层覆盖：

@@ -32,7 +32,7 @@
 默认参与者（与 `ask-sol.sh` / `ask-astra.sh` / `ask-fable.sh` 同源，但走裸 CLI，不带各脚本写死的项目 HEAD）：
 
 - `sol`：`codex exec`，`gpt-6.2-sol`，xhigh
-- `astra`：`codex exec`，`gpt-6.2-astra`，xhigh
+- `astra`：`codex exec`，`gpt-6.3-astra`，xhigh
 - `fable`：`claude -p`，`claude-fable-5-2`，xhigh
 
 在 profile 的 patch 层覆盖：

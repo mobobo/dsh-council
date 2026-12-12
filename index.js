@@ -56,13 +56,13 @@ const DEFAULT_DOCTORS = [
   },
   {
     name: 'astra',
-    role: '外部评审 B · GPT-6.2-Astra（抓机理、找反例）',
+    role: '外部评审 B · GPT-6.3-Astra（抓机理、找反例）',
     command: 'codex',
     args: [
       'exec',
       '--skip-git-repo-check',
       '-c',
-      'model="gpt-6.2-astra"',
+      'model="gpt-6.3-astra"',
       '-c',
       'model_reasoning_effort="xhigh"',
       '-o',
