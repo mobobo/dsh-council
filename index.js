@@ -928,6 +928,10 @@ function recentCouncils(config, sessionFilter = '', limit = 12) {
 /** 单场会诊快照：会话内嵌卡片读它拿议题、各轮发言与进行中的实时状态。 */
 const SNAPSHOT_TEXT_CAP = 12000
 const SNAPSHOT_REASONING_CAP = 4000
+/** 运行中已完成的专家发言即时写进 live（不等整轮结束），截断上限。 */
+const LIVE_TEXT_CAP = 12000
+/** 实时思考流只保留尾部，避免 live.json 每 1.5s 轮询越来越大。 */
+const LIVE_REASONING_CAP = 12000
 
 function capText(value, cap, fromEnd = false) {
   const text = typeof value === 'string' ? value : ''
@@ -965,6 +969,13 @@ function councilSnapshot(config, id, options = {}) {
       }
     }),
   }))
+  const roundSummaries = allRounds.map((round) => ({
+    round: round.round,
+    startedAt: round.startedAt ?? '',
+    finishedAt: round.finishedAt ?? '',
+    ...(round.relayedFrom ? { relayedFrom: round.relayedFrom } : {}),
+    doctorCount: Array.isArray(round.messages) ? round.messages.length : 0,
+  }))
   const live = LIVE.get(id)
   const liveNow = live && (live.phase === 'running' || Date.now() - live.updatedAtMs < LIVE_LINGER_MS) ? live : null
   return {
@@ -976,6 +987,7 @@ function councilSnapshot(config, id, options = {}) {
     updatedAt: meta.updatedAt ?? '',
     workdir: meta.workdir ?? '',
     roundCount: meta.rounds ?? allRounds.length,
+    roundSummaries,
     doctors: (Array.isArray(meta.doctors) ? meta.doctors : []).map((doctor) => ({
       name: doctor.name ?? '',
       role: doctor.role ?? '',
@@ -1383,7 +1395,9 @@ async function executeRound(ctx, config, meta, roundNo, targets, makePrompt, exe
         councilId: meta.id,
         onReasoning: (text) => {
           if (!entry) return
-          entry.reasoning = text
+          const capped = capText(text, LIVE_REASONING_CAP, true)
+          entry.reasoning = capped.text
+          if (capped.truncated) entry.reasoningTruncated = true
           touchLive(dir, live)
         },
       })
@@ -1398,6 +1412,12 @@ async function executeRound(ctx, config, meta, roundNo, targets, makePrompt, exe
         entry.finishedAt = nowIso()
         entry.durationMs = result.durationMs
         if (result.error) entry.error = result.error
+        // 没思考流的医生（codex / gemini 系）也要在整轮结束前就能看到已完成的发言。
+        if (!result.error) {
+          const body = capText(result.text, LIVE_TEXT_CAP)
+          entry.text = body.text
+          if (body.truncated) entry.textTruncated = true
+        }
         touchLive(dir, live)
       }
       if (config.injectUtterances === true && typeof exec.deferContext === 'function') {
@@ -1495,12 +1515,21 @@ async function actionOpen(args, ctx, config, exec) {
     Promise.resolve()
       .then(() => runRound(ctx, config, meta, 1, '', { signal: controller.signal }))
       .catch((error) => {
-        const live = LIVE.get(meta.id)
-        if (live) {
-          live.phase = 'error'
-          live.error = String(error?.message ?? error)
-          touchLive(dir, live)
+        const live = LIVE.get(meta.id) ?? {
+          id: meta.id,
+          topic: meta.topic,
+          sessionId: meta.sessionId ?? '',
+          round: 1,
+          phase: 'running',
+          startedAt: nowIso(),
+          updatedAt: nowIso(),
+          updatedAtMs: Date.now(),
+          doctors: [],
         }
+        LIVE.set(meta.id, live)
+        live.phase = 'error'
+        live.error = String(error?.message ?? error)
+        touchLive(dir, live)
       })
     return {
       id,
@@ -1540,12 +1569,21 @@ async function actionRound(args, ctx, config, exec) {
     Promise.resolve()
       .then(() => runRound(ctx, config, meta, nextRound, args.focus, { signal: controller.signal }))
       .catch((error) => {
-        const live = LIVE.get(meta.id)
-        if (live) {
-          live.phase = 'error'
-          live.error = String(error?.message ?? error)
-          touchLive(dir, live)
+        const live = LIVE.get(meta.id) ?? {
+          id: meta.id,
+          topic: meta.topic,
+          sessionId: meta.sessionId ?? '',
+          round: nextRound,
+          phase: 'running',
+          startedAt: nowIso(),
+          updatedAt: nowIso(),
+          updatedAtMs: Date.now(),
+          doctors: [],
         }
+        LIVE.set(meta.id, live)
+        live.phase = 'error'
+        live.error = String(error?.message ?? error)
+        touchLive(dir, live)
       })
     return {
       id,

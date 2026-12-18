@@ -22,6 +22,10 @@ const noop = () => {}
 // its second (which doctor's statement is open) renders `sol`, so one render
 // reaches both the body and a doctor's statement text.
 let stateCursor = 0
+// Hook call order inside CouncilCard: 0 open, 1 openDoc, 2 watch, 3 viewRound,
+// 4 live feed data, 5 live feed stopped, 6 snapshot state, 7 now. Effects never
+// run here, so tests that need a finished snapshot inject state 6 directly.
+let stateOverrides = {}
 const fakeReact = {
   createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
   useEffect: noop,
@@ -31,11 +35,13 @@ const fakeReact = {
     const value = typeof initial === 'function' ? initial() : initial
     if (index === 0) return [true, noop]
     if (index === 1) return ['sol', noop]
+    if (index in stateOverrides) return [stateOverrides[index], noop]
     return [value, noop]
   },
 }
-const render = (props) => {
+const render = (props, overrides = {}) => {
   stateCursor = 0
+  stateOverrides = overrides
   return textOf(CouncilCard(props))
 }
 
@@ -115,7 +121,7 @@ const settled = render({
     '── 说明 ──',
     '第 2 轮已完成。继续 action:"round"。',
   ].join('\n')),
-})
+}, { 6: { id: 'cid-1', round: 2, data: null, failed: true } })
 assert.ok(settled.includes('多方会诊 · 第 2 轮'), 'title names the round')
 assert.ok(settled.includes('23:28:29'), 'title carries the send time')
 assert.ok(settled.includes('会诊 cid-1'), 'footer carries the council id')
@@ -148,6 +154,69 @@ const shown = render({
 assert.ok(shown.includes('多方会诊 · 查看'), 'show title')
 assert.ok(shown.includes('发言正文'), 'show body carries the tool output')
 console.log('show card OK')
+
+// --- a close result carries every round; round tabs let the user switch ---
+const closed = render({
+  phase: 'result',
+  sessionId: 'sess-test',
+  block: {
+    ...resultBlock([
+      '会诊 cid-1 · close · 第 2 轮 · closed',
+      '目录：/tmp/x',
+      '',
+      '── 第 1 轮 ──',
+      '【sol】',
+      '第一轮发言',
+      '',
+      '── 第 2 轮 ──',
+      '【sol】',
+      '第二轮发言',
+      '',
+      '── 说明 ──',
+      '已闭会。',
+    ].join('\n')),
+    args: args({ action: 'close', id: 'cid-1' }),
+  },
+}, { 6: { id: 'cid-1', round: 2, data: null, failed: true } })
+assert.ok(closed.includes('第 1 轮'), 'round tab for round 1')
+assert.ok(closed.includes('第 2 轮'), 'round tab for round 2')
+assert.ok(closed.includes('第二轮发言'), 'the call round statement is shown')
+console.log('round tabs OK')
+
+// --- snapshot path: statement and thinking stream both visible ------------
+const snapshotData = {
+  ok: true,
+  id: 'cid-1',
+  topic: '快照议题',
+  status: 'open',
+  roundSummaries: [
+    { round: 1, startedAt: '', finishedAt: '', doctorCount: 2 },
+    { round: 2, startedAt: '', finishedAt: '', doctorCount: 2 },
+  ],
+  rounds: [
+    {
+      round: 2,
+      startedAt: '',
+      finishedAt: '',
+      messages: [
+        { name: 'sol', role: '外部评审', status: 'done', durationMs: 1200, text: '快照里的发言', reasoning: '快照里的思考流', reasoningTruncated: false },
+      ],
+    },
+  ],
+}
+const fromSnapshot = render({
+  phase: 'result',
+  sessionId: 'sess-test',
+  block: {
+    ...resultBlock('会诊 cid-1 · round · 第 2 轮 · open\n目录：/tmp/x\n\n── 说明 ──\n已完成。'),
+    args: args({ action: 'round', id: 'cid-1' }),
+  },
+}, { 6: { id: 'cid-1', round: 2, data: snapshotData, failed: false } })
+assert.ok(fromSnapshot.includes('快照里的发言'), 'statement from the host snapshot')
+assert.ok(fromSnapshot.includes('快照里的思考流'), 'thinking stream stays beside the statement')
+assert.ok(fromSnapshot.includes('思考流'), 'thinking block has its own label')
+assert.ok(fromSnapshot.includes('第 1 轮') && fromSnapshot.includes('第 2 轮'), 'round tabs come from roundSummaries')
+console.log('snapshot card OK')
 
 // --- an async call that returned at once must not read as "done" ----------
 const asyncCall = render({

@@ -71,6 +71,15 @@ window.__ModuleLoader__.load({
       '.dshc-doc-took{flex:none;margin-left:auto;color:var(--dsw-alias-label-tertiary);font-size:11px;font-variant-numeric:tabular-nums}',
       '.dshc-stmt{margin:0 0 8px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:var(--dsw-alias-bg-layer-3);border-radius:8px;padding:8px 10px;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:1.55}',
       '.dshc-hint{padding:4px 0;color:var(--dsw-alias-label-tertiary);font-size:11px}',
+      '.dshc-rounds{display:flex;flex-wrap:wrap;gap:4px;padding:6px 0 0}',
+      '.dshc-round-chip{appearance:none;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);border-radius:999px;padding:1px 8px;font:inherit;font-size:11px;cursor:pointer}',
+      '.dshc-round-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}',
+      '.dshc-round-chip[data-active]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary)}',
+      '.dshc-doc-chev{flex:none;width:10px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:10px}',
+      '.dshc-doc-body{display:flex;flex-direction:column;gap:6px;padding-bottom:6px}',
+      '.dshc-doc-body .dshc-stmt{margin:0}',
+      '.dshc-think-head{color:var(--dsw-alias-label-tertiary);font-size:11px;padding-bottom:2px}',
+      '.dshc-stmt-think{color:var(--dsw-alias-label-tertiary);font-style:italic}',
       '.dshc-note{margin:6px 0 4px;padding:6px 8px;max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-word;border-left:2px solid var(--dsw-alias-border-l3);border-radius:6px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11px}',
       '.dshc-more{appearance:none;border:0;background:transparent;padding:2px 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:11px;cursor:pointer}',
       '.dshc-more:hover{text-decoration:underline}',
@@ -253,7 +262,7 @@ window.__ModuleLoader__.load({
 
     /** 单场会诊快照：展开或调用结束时读一次，轮次变化时刷新。 */
     function useCouncilSnapshot(id, enabled, revision, round) {
-      const [snapshot, setSnapshot] = useState(null);
+      const [state, setState] = useState(null);
       useEffect(() => {
         if (!enabled || !id) return undefined;
         let alive = true;
@@ -261,18 +270,29 @@ window.__ModuleLoader__.load({
           try {
             const suffix = round > 0 ? `&round=${round}` : '';
             const res = await fetch(`/dsh-council/council.json?id=${encodeURIComponent(id)}${suffix}`, { cache: 'no-store' });
-            if (!res.ok) return;
+            if (!alive) return;
+            if (!res.ok) {
+              setState({ id, round, data: null, failed: true });
+              return;
+            }
             const next = await res.json();
-            if (alive && next && next.ok !== false) setSnapshot(next);
+            if (!alive) return;
+            if (next && next.ok !== false) setState({ id, round, data: next, failed: false });
+            else setState({ id, round, data: null, failed: true });
           } catch {
-            /* 快照缺失时退化为工具结果 */
+            if (alive) setState({ id, round, data: null, failed: true });
           }
         })();
         return () => {
           alive = false;
         };
       }, [id, enabled, revision, round]);
-      return snapshot;
+      if (!enabled || !id) return { data: null, loading: false, failed: false };
+      // 只有属于当前 id + 轮次的快照才算数，切轮时不会拿上一轮数据充数。
+      if (state && state.id === id && state.round === round) {
+        return { data: state.data, loading: false, failed: state.failed };
+      }
+      return { data: null, loading: true, failed: false };
     }
 
     /** 进行中每秒重绘，让耗时与进度条自己走。 */
@@ -318,6 +338,7 @@ window.__ModuleLoader__.load({
         reasoning: item.reasoning || '',
         reasoningTruncated: item.reasoningTruncated === true,
         text: item.text || '',
+        textTruncated: item.textTruncated === true,
       };
     }
 
@@ -327,35 +348,60 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false);
       const [openDoc, setOpenDoc] = useState('');
       const [watch, setWatch] = useState(true);
+      const [viewRound, setViewRound] = useState(0);
 
       const feed = useLiveFeed(sessionId, watch);
       const live = matchLive(feed, sessionId, call.id, call.topic, call.time);
       const recent = matchRecent(feed, call.id);
       // 运行中的 open 还没有结果，id 只能从 live 记录里拿，否则详情入口是空的。
       const councilId = call.id || (live && live.id) || '';
-      const roundNo = call.round || (live && live.round) || (call.action === 'open' ? 1 : 0);
-      const revision = live ? `${live.phase}:${live.round}` : (recent ? `recent:${recent.rounds}` : '');
-      const snapshot = useCouncilSnapshot(
+      const liveStartedMs = live && live.startedAt ? Date.parse(live.startedAt) : 0;
+      // 只有 live 的轮次和这张卡片自己的轮次一致时才认领它的进度；
+      // 调用还没结果时（call.round 未知）还要求 live 正在跑且开始时间不早于这次调用，
+      // 否则新一轮卡片会把上一轮 linger 中的 live 当成自己的。
+      const liveOwn = Boolean(live && (call.round
+        ? live.round === call.round
+        : (live.phase === 'running' && call.time > 0 && liveStartedMs >= call.time - 1000)));
+      const liveActive = liveOwn ? live : null;
+      const roundNo = call.round || (liveActive && liveActive.round) || (call.action === 'open' ? 1 : 0);
+      // viewRound = 0 表示跟随这次调用自己的轮次；点轮次标签后看指定那一轮。
+      const viewNo = viewRound || roundNo;
+      const revision = liveActive ? `${liveActive.phase}:${liveActive.round}` : (recent ? `recent:${recent.rounds}` : '');
+      const snapshotInfo = useCouncilSnapshot(
         councilId,
         Boolean(councilId) && (open || phase === 'result'),
         revision,
-        roundNo,
+        viewNo,
       );
-      const running = phase === 'preparing' || phase === 'start' || Boolean(live && live.phase === 'running');
+      const snapshot = snapshotInfo.data;
+      const snapshotLoading = snapshotInfo.loading;
+      const snapshotFailed = snapshotInfo.failed;
+      const running = phase === 'preparing' || phase === 'start' || Boolean(liveActive && liveActive.phase === 'running');
       const now = useNow(running);
 
-      const liveDoctors = live && Array.isArray(live.doctors) ? live.doctors : [];
+      const liveDoctors = liveActive && Array.isArray(liveActive.doctors) ? liveActive.doctors : [];
       const parsedRounds = useMemo(() => parseTranscript(call.text), [call.text]);
       const rounds = snapshot && Array.isArray(snapshot.rounds) && snapshot.rounds.length > 0
         ? snapshot.rounds
-        : parsedRounds;
-      const shownRound = rounds.find((round) => round.round === roundNo) || rounds[rounds.length - 1] || null;
-      const rows = running || !shownRound || !Array.isArray(shownRound.messages) || shownRound.messages.length === 0
+        : (snapshotFailed ? parsedRounds : []);
+      const shownRound = rounds.find((round) => round.round === viewNo) || null;
+      const viewingLive = running && viewNo === roundNo;
+      const rows = viewingLive
         ? liveDoctors.map(toRow)
-        : shownRound.messages.map(toRow);
+        : shownRound && Array.isArray(shownRound.messages) && shownRound.messages.length > 0
+          ? shownRound.messages.map(toRow)
+          : (viewNo === roundNo ? liveDoctors.map(toRow) : []);
+      // 可切换的轮次：快照索引 + 结果文本里解析出的轮次 + 正在跑的那轮。
+      const roundSet = new Set();
+      for (const item of (snapshot && snapshot.roundSummaries) || []) if (item && item.round > 0) roundSet.add(item.round);
+      for (const item of parsedRounds) if (item.round > 0) roundSet.add(item.round);
+      if (liveActive && liveActive.round) roundSet.add(liveActive.round);
+      if (roundNo) roundSet.add(roundNo);
+      if (viewRound) roundSet.add(viewRound);
+      const roundList = [...roundSet].sort((a, b) => a - b);
       const total = rows.length;
       const done = rows.filter((row) => row.status === 'done' || row.status === 'error' || row.status === 'skipped').length;
-      const startedMs = live && live.startedAt ? Date.parse(live.startedAt) : call.time;
+      const startedMs = liveActive && liveActive.startedAt ? Date.parse(liveActive.startedAt) : call.time;
       // 结束态用这次工具调用的真实时长（callTime → time），比「最慢医生」更贴近「这次调用花了多久」。
       const callMs = phase === 'result' && block.callTime && block.time >= block.callTime ? block.time - block.callTime : 0;
       const slowestMs = Math.max(0, ...rows.map((row) => row.durationMs || 0));
@@ -367,15 +413,15 @@ window.__ModuleLoader__.load({
       // 调用已结束、且进程里也不再有这场会诊时，停掉轮询。
       useEffect(() => {
         if (!watch || phase !== 'result' || feed === null) return;
-        if (live) {
-          if (live.phase === 'running') return;
+        if (liveActive) {
+          if (liveActive.phase === 'running') return;
           setWatch(false);
           return;
         }
         // async 调用返回时后台的 LIVE 记录可能还没建立，宽限一段时间再收手。
         if (asyncLike && Date.now() - (call.time || 0) < ASYNC_GRACE_MS) return;
         setWatch(false);
-      }, [watch, phase, feed, live, asyncLike, call.time]);
+      }, [watch, phase, feed, liveActive, asyncLike, call.time]);
 
       const topic = call.topic || (live && live.topic) || (snapshot && snapshot.topic) || councilId;
       const label = call.action === 'round' || call.action === 'relay'
@@ -393,7 +439,7 @@ window.__ModuleLoader__.load({
                   : '多方会诊';
 
       const showBadge = ['open', 'round', 'relay', 'close'].includes(call.action) || !call.action;
-      const liveFailed = Boolean(live && live.phase === 'error');
+      const liveFailed = Boolean(liveActive && liveActive.phase === 'error');
       const badge = phase === 'preparing'
         ? { tone: 'idle', text: '准备中' }
         : call.isError || liveFailed
@@ -415,18 +461,38 @@ window.__ModuleLoader__.load({
 
       const toggle = () => setOpen((value) => !value);
 
-      const doctorRow = (row) => {
+      const doctorRow = (row, index) => {
         const status = STATUS[row.status] ?? { icon: '•', label: String(row.status ?? '') };
         const expanded = openDoc === row.name;
-        const statement = row.error
-          ? `⚠️ ${row.error}`
-          : row.text
-            ? `${row.text}${row.textTruncated ? '\n…（已截断，完整发言见会诊页）' : ''}`
-            : row.reasoning
-              ? `${row.reasoning.slice(-REASONING_PREVIEW)}${row.reasoningTruncated ? '\n…（思考流已截断）' : ''}`
-              : row.status === 'running'
-                ? '（等待思考流…codex 系医生不提供）'
-                : '（无发言）';
+        const bodyId = `${props.callId || 'council'}-doc-${index}`;
+        const blocks = [];
+        if (row.error) {
+          blocks.push(h('pre', { className: 'dshc-stmt', key: 'err' }, `⚠️ ${row.error}`));
+        }
+        if (row.text) {
+          blocks.push(h('pre', {
+            className: 'dshc-stmt',
+            key: 'text',
+            tabIndex: 0,
+            role: 'region',
+            'aria-label': `${row.name} 的发言`,
+          }, `${row.text}${row.textTruncated ? '\n…（已截断，完整发言见会诊页）' : ''}`));
+        }
+        if (row.reasoning) {
+          blocks.push(h('div', { className: 'dshc-think', key: 'think' },
+            h('div', { className: 'dshc-think-head' }, '思考流'),
+            h('pre', {
+              className: 'dshc-stmt dshc-stmt-think',
+              tabIndex: 0,
+              role: 'region',
+              'aria-label': `${row.name} 的思考流`,
+            }, `${row.reasoning.slice(-REASONING_PREVIEW)}${row.reasoning.length > REASONING_PREVIEW || row.reasoningTruncated ? '\n…（仅显示末尾 2000 字，完整见会诊页）' : ''}`),
+          ));
+        }
+        if (blocks.length === 0) {
+          blocks.push(h('pre', { className: 'dshc-stmt', key: 'empty' },
+            row.status === 'running' ? '（思考流未提供；完成后这里显示本轮发言）' : '（无发言）'));
+        }
         return h(
           'div',
           { className: 'dshc-doc', key: `doc:${row.name}` },
@@ -436,16 +502,16 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: 'dshc-doc-head',
               'aria-expanded': expanded,
+              'aria-controls': expanded ? bodyId : undefined,
               onClick: () => setOpenDoc(expanded ? '' : row.name),
             },
             h('span', { className: 'dshc-doc-name' }, row.name),
             row.role ? h('span', { className: 'dshc-doc-role' }, row.role) : null,
             h('span', { className: 'dshc-doc-state', style: { color: toneOf(row.status) } }, `${status.icon} ${status.label}`),
             h('span', { className: 'dshc-doc-took' }, row.durationMs ? tookText(row.durationMs) : (row.status === 'running' ? '…' : '')),
+            h('span', { className: 'dshc-doc-chev', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
           ),
-          expanded
-            ? h('pre', { className: 'dshc-stmt', tabIndex: 0, role: 'region', 'aria-label': `${row.name} 的发言` }, statement)
-            : null,
+          expanded ? h('div', { className: 'dshc-doc-body', id: bodyId }, blocks) : null,
         );
       };
 
@@ -456,7 +522,7 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { key },
-          h('pre', { className: 'dshc-stmt', tabIndex: 0 }, text ? (long && !expanded ? `${text.slice(0, TEXT_PREVIEW)}\n…` : text) : '（无输出）'),
+          h('pre', { className: 'dshc-stmt', tabIndex: 0, role: 'region', 'aria-label': '工具输出' }, text ? (long && !expanded ? `${text.slice(0, TEXT_PREVIEW)}\n…` : text) : '（无输出）'),
           long
             ? h('button', { type: 'button', className: 'dshc-more', onClick: () => setOpenDoc(expanded ? '' : '__raw__') }, expanded ? '收起' : `展开全文（${text.length} 字）`)
             : null,
@@ -471,24 +537,38 @@ window.__ModuleLoader__.load({
         // 这些动作没有医生进程，展开就是工具输出本身。
         body.push(rawBlock(call.text || '', 'raw'));
       } else {
-        if (liveFailed && live && live.error) {
-          body.push(h('pre', { className: 'dshc-stmt', key: 'live-error' }, `⚠️ ${live.error}`));
+        if (liveFailed && liveActive && liveActive.error) {
+          body.push(h('pre', { className: 'dshc-stmt', key: 'live-error' }, `⚠️ ${liveActive.error}`));
+        }
+        if (roundList.length > 1) {
+          body.push(
+            h('div', { className: 'dshc-rounds', key: 'rounds', role: 'group', 'aria-label': '切换轮次' },
+              roundList.map((n) => h('button', {
+                type: 'button',
+                key: `r${n}`,
+                'aria-pressed': n === viewNo,
+                className: 'dshc-round-chip',
+                'data-active': n === viewNo ? 'true' : undefined,
+                onClick: () => setViewRound(n === roundNo ? 0 : n),
+              }, `第 ${n} 轮`)),
+            ),
+          );
         }
         if (rows.length === 0) {
-          body.push(h('div', { className: 'dshc-hint', key: 'hint' }, running ? '等待专家启动…' : '暂无发言'));
+          body.push(h('div', { className: 'dshc-hint', key: 'hint' }, snapshotLoading ? '加载中…' : (viewingLive ? '等待专家启动…' : '暂无发言')));
         }
-        const roundStart = (shownRound && shownRound.startedAt) || (live && live.startedAt) || '';
+        const roundStart = (shownRound && shownRound.startedAt) || (viewingLive && liveActive && liveActive.startedAt) || '';
         const roundEnd = (shownRound && shownRound.finishedAt) || '';
         body.push(
           h('div', { className: 'dshc-round', key: 'round' },
-            `第 ${roundNo || '?'} 轮`,
+            `第 ${viewNo || '?'} 轮`,
             roundStart ? ` · ${clockOf(Date.parse(roundStart))}` : '',
-            roundEnd ? ` → ${clockOf(Date.parse(roundEnd))}` : (running ? ' → 进行中' : ''),
+            roundEnd ? ` → ${clockOf(Date.parse(roundEnd))}` : (viewingLive ? ' → 进行中' : ''),
             shownRound && shownRound.relayedFrom ? ` · 转发自 ${shownRound.relayedFrom}` : '',
           ),
         );
         if (note) body.push(h('pre', { className: 'dshc-note', key: 'note', title: note }, note));
-        for (const row of rows) body.push(doctorRow(row));
+        rows.forEach((row, index) => body.push(doctorRow(row, index)));
         body.push(
           h('div', { className: 'dshc-foot', key: 'foot' },
             h('span', { className: 'dshc-id', title: councilId }, councilId ? `会诊 ${councilId}` : '会诊 id 未定'),
