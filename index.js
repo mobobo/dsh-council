@@ -75,7 +75,7 @@ const DEFAULT_DOCTORS = [
     name: 'fable',
     role: '外部评审 C · Claude Fable 5.2（质疑根本设计）',
     command: 'claude',
-    args: ['-p', '--model', 'claude-fable-5-2', '--effort', 'xhigh', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '{prompt}'],
+    args: ['-p', '--model', 'claude-fable-5-2', '--effort', 'xhigh', '--thinking-display', 'summarized', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '{prompt}'],
     timeoutSeconds: 1800,
   },
 ]

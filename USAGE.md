@@ -201,6 +201,8 @@ progress.json    每轮实时进度（排队/进行中/完成/失败/弃权）
 
 claude 系医生（`haiku` / `fable`）的 `--output-format stream-json --verbose` 会输出 extended thinking 块；插件自动解析，把思考流写进 `rounds/N.json` 的 `reasoning` 字段，并实时更新到 live 数据。
 
+> **要看到思考文本，必须加 `--thinking-display summarized`**：Claude Code 默认发 `thinking.display: "updates"`（`omitted` 时同样不返回文本），服务端只回空 `thinking` + 加密 `signature`；只有 `summarized` 才回「思考摘要」（实测 3×3 路径题拿到 321 字摘要）。内置 fable 医生和 `ask-fable-council.sh` 已加上该 flag。
+
 > 如果医生是**包装脚本**（例如 `ask-fable-council.sh`，`--output-format stream-json` 藏在脚本里、roster 的 `args` 看不到），插件会从输出首行 `{"type":...` 自动识别 JSONL 流并照常解析；也可以在 roster 里显式写 `"streamJson": true`。
 
 卡片展开后点某位医生：运行中显示它**正在流式到达的思考流**（取末尾 2000 字）；结束后**正式发言**在上、**思考流**在下，两者都保留可读。
