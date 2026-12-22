@@ -428,6 +428,24 @@ assert.equal(reasonMsg.text, '最终回答', 'stream-json result becomes the ans
 assert.equal(reasonMsg.reasoning, '先检查前提', 'thinking block captured as reasoning')
 console.log('reasoning capture OK')
 
+// --- stream-json behind a wrapper script (flags hidden in the script) -------
+const wrapOpen = await tool.execute(
+  {
+    action: 'open',
+    topic: '包装脚本思考流测试',
+    roster: [
+      { name: 'wrapped', role: '包装脚本', command: 'bash', args: ['-c', `cat ${streamFixture}`], timeoutSeconds: 5 },
+    ],
+  },
+  exec,
+)
+const wrapId = /会诊 (\S+) · open/.exec(wrapOpen.text)?.[1]
+const wrapRound = JSON.parse(readFileSync(join(ROOT, wrapId, 'rounds', '1.json'), 'utf8'))
+const wrapMsg = wrapRound.messages[0]
+assert.equal(wrapMsg.text, '最终回答', 'stream-json auto-detected without declared flags')
+assert.equal(wrapMsg.reasoning, '先检查前提', 'thinking still captured through a wrapper')
+console.log('wrapper stream-json autodetect OK')
+
 // --- registry default doctors ----------------------------------------------
 writeFileSync(
   join(ROOT, 'doctors.json'),

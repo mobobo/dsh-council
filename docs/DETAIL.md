@@ -45,7 +45,7 @@
 
 ## 思考流（卡片内）
 
-claude 系医生带 `--output-format stream-json --verbose` 时，插件解析 `thinking` 块并实时写进 live 数据；`rounds/N.json` 也会保存 `reasoning`。卡片展开后点某位医生即可看它正在到达的思考流（末尾 2000 字）；结束后正式发言在上、思考流在下，两者同时保留。codex 系医生的中转不返回 reasoning，卡片标注「不提供思考流」；Claude 的 thinking 通常只在 high/xhigh effort 下触发。
+claude 系医生带 `--output-format stream-json --verbose` 时，插件解析 `thinking` 块并实时写进 live 数据；`rounds/N.json` 也会保存 `reasoning`。包装脚本（如 `ask-fable-council.sh`）把该 flag 藏在脚本里时，插件按输出首行 `{"type":` 自动识别 stream-json，不依赖 roster 里显式声明。卡片展开后点某位医生即可看它正在到达的思考流（末尾 2000 字）；结束后正式发言在上、思考流在下，两者同时保留。codex 系医生的中转不返回 reasoning，卡片标注「不提供思考流」；Claude 的 thinking 通常只在 high/xhigh effort 下触发。
 
 ## 设置页：会诊轮次上限
 

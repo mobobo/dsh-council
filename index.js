@@ -388,9 +388,14 @@ function runDoctor(doctor, prompt, options) {
   const startedAt = Date.now()
   // claude -p --output-format stream-json --verbose emits JSONL events; parse
   // thinking blocks so the council can show the doctor's reasoning live.
-  const streamJson =
+  const declaredStreamJson =
     doctor.streamJson === true ||
     doctor.args.some((arg, index, all) => arg === '--output-format' && all[index + 1] === 'stream-json')
+  // Wrapper scripts (e.g. ask-fable-council.sh) hide `--output-format
+  // stream-json` inside their own args, so also detect the JSONL stream from
+  // the output itself: claude's stream-json lines all start with {"type":...
+  let streamJson = declaredStreamJson
+  const looksLikeStreamJson = (value) => /^\s*\{\s*"type"\s*:/.test(value)
   const streamState = { text: '', reasoning: '', result: '' }
   let lineBuf = ''
   const onStreamLine = (line) => {
@@ -491,8 +496,13 @@ function runDoctor(doctor, prompt, options) {
     child.stdout?.on('data', (chunk) => {
       const text = String(chunk)
       stdout += text
-      if (!streamJson) return
-      lineBuf += text
+      if (!streamJson) {
+        if (!looksLikeStreamJson(stdout)) return
+        streamJson = true
+        lineBuf = stdout
+      } else {
+        lineBuf += text
+      }
       let index
       while ((index = lineBuf.indexOf('\n')) >= 0) {
         onStreamLine(lineBuf.slice(0, index))
@@ -514,6 +524,10 @@ function runDoctor(doctor, prompt, options) {
     }
 
     child.on('close', (code) => {
+      if (!streamJson && looksLikeStreamJson(stdout)) {
+        streamJson = true
+        lineBuf = stdout
+      }
       if (streamJson && lineBuf.trim().length > 0) onStreamLine(lineBuf)
       let text = ''
       if (streamJson) {
