@@ -213,6 +213,8 @@ console.log('snapshot JSON OK')
 // --- maxRounds guard ------------------------------------------------------
 const third = await tool.execute({ action: 'round', id }, exec)
 assert.ok(third.text.includes('第 3 轮'), 'round 3 runs')
+assert.ok(third.text.includes('当时为什么这么设计'), 'convergence template asks for the original design rationale')
+assert.ok(third.text.includes('反驳回去'), 'convergence template allows refuting an unfair criticism')
 await assert.rejects(() => tool.execute({ action: 'round', id }, exec), /maxRounds/, 'round 4 rejected by maxRounds')
 console.log('maxRounds guard OK')
 
