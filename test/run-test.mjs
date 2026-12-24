@@ -446,6 +446,26 @@ assert.equal(wrapMsg.text, '最终回答', 'stream-json auto-detected without de
 assert.equal(wrapMsg.reasoning, '先检查前提', 'thinking still captured through a wrapper')
 console.log('wrapper stream-json autodetect OK')
 
+// --- inlineFiles: doctors without file tools get attachment contents in the prompt
+const attachFixture = '/tmp/council-attach-fixture.md'
+writeFileSync(attachFixture, 'ATTACHMENT-BODY-12345\n')
+const inlineOpen = await tool.execute(
+  {
+    action: 'open',
+    topic: '内联附件测试',
+    files: [attachFixture],
+    roster: [
+      { name: 'inliner', role: '无工具医生', command: 'bash', args: ['-c', 'cat'], timeoutSeconds: 5, inlineFiles: true },
+    ],
+  },
+  exec,
+)
+const inlineId = /会诊 (\S+) · open/.exec(inlineOpen.text)?.[1]
+const inlineRound = JSON.parse(readFileSync(join(ROOT, inlineId, 'rounds', '1.json'), 'utf8'))
+const inlineMsg = inlineRound.messages[0]
+assert.ok(inlineMsg.text.includes('ATTACHMENT-BODY-12345'), 'inlineFiles doctor receives attachment contents in the prompt')
+console.log('inlineFiles OK')
+
 // --- registry default doctors ----------------------------------------------
 writeFileSync(
   join(ROOT, 'doctors.json'),

@@ -240,3 +240,7 @@ A：底层同样是调外部 CLI，但会诊工具走裸 CLI、不带各脚本�
 
 **Q：怎么加一个新专家？**
 A：两种方式——配置里加一条 `doctors`；或每次 `open` 时用 `roster` 临时加。
+
+## 无文件工具的医生（inlineFiles）
+
+走 OpenAI 兼容路径的医生（`gemini-neon` / `gemini-helium`，`ask-*-oa.sh`）没有文件读取工具，只能看到附件路径。在注册表（或 roster）里给该医生加 `"inlineFiles": true`，插件会把 `files` 里列的文件内容直接内联进 prompt（单文件上限 120,000 字符、总计 300,000 字符，超出会注明截断/未附）。其余医生（codex / claude / agy）仍自己读文件，不受影响。

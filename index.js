@@ -108,6 +108,7 @@ function normalizeDoctor(raw, index) {
     args: args.length > 0 ? args : ['{prompt}'],
     timeoutSeconds,
     ...(raw.streamJson === true ? { streamJson: true } : {}),
+    ...(raw.inlineFiles === true ? { inlineFiles: true } : {}),
     ...(raw.default === true ? { default: true } : {}),
     ...(raw.env && typeof raw.env === 'object'
       ? {
@@ -157,6 +158,11 @@ function resolveRoster(rawList, configDoctors) {
     for (const key of ['role', 'command', 'args', 'timeoutSeconds']) {
       if (raw[key] !== undefined) merged[key] = raw[key]
     }
+    // Flags that change how the doctor is invoked must survive an ad-hoc roster
+    // override too, otherwise a roster entry silently loses them.
+    if (raw.streamJson !== undefined) merged.streamJson = raw.streamJson === true
+    if (raw.inlineFiles !== undefined) merged.inlineFiles = raw.inlineFiles === true
+    if (raw.env !== undefined && raw.env !== null && typeof raw.env === 'object') merged.env = raw.env
     merged.name = raw.name
     return normalizeDoctor(merged, index)
   })
@@ -778,6 +784,40 @@ function sessionHeader(meta, config) {
   ].join('\n')
 }
 
+const INLINE_FILE_MAX_CHARS = 120_000
+const INLINE_TOTAL_MAX_CHARS = 300_000
+
+/**
+ * 给「没有文件读取工具」的医生（例如走 OpenAI 兼容路径的 gemini 系）把附件内容
+ * 直接内联进 prompt；其余医生仍然自己读（meta.files 里只给路径）。
+ */
+function inlineAttachments(meta, doctor) {
+  if (doctor?.inlineFiles !== true) return ''
+  const files = Array.isArray(meta.files) ? meta.files : []
+  if (files.length === 0) return ''
+  const base = meta.workdir || process.cwd()
+  const out = []
+  let budget = INLINE_TOTAL_MAX_CHARS
+  for (const f of files) {
+    const path = f.startsWith('/') ? f : resolve(base, f)
+    let text
+    try {
+      text = readFileSync(path, 'utf8')
+    } catch (error) {
+      out.push(`### ${f}\n（读取失败：${error?.message ?? error}）`)
+      continue
+    }
+    if (text.length > INLINE_FILE_MAX_CHARS) text = `${text.slice(0, INLINE_FILE_MAX_CHARS)}\n…（已截断，原文件 ${text.length} 字符）`
+    if (text.length > budget) {
+      out.push(`### ${f}\n（超出内联预算，未附）`)
+      continue
+    }
+    budget -= text.length
+    out.push(`### ${f}\n${text}`)
+  }
+  return out.join('\n\n')
+}
+
 function firstRoundPrompt(meta, doctor, others, config) {
   const othersLine = others.filter((d) => d.name !== doctor.name).map((d) => `${d.name}（${d.role}）`).join('、') || '（无）'
   return [
@@ -791,7 +831,9 @@ function firstRoundPrompt(meta, doctor, others, config) {
     '',
     '【可自行读取的文件】',
     meta.files?.length
-      ? `${meta.files.map((f) => `- ${f}`).join('\n')}\n（工作目录：${meta.workdir ?? '当前目录'}；请用你的文件读取工具直接读，不要只凭题面推测。）`
+      ? (doctor.inlineFiles === true
+          ? `${meta.files.map((f) => `- ${f}`).join('\n')}\n（你的环境没有文件读取工具：附件内容已直接内联在下面，请据此作答。）\n\n${inlineAttachments(meta, doctor)}`
+          : `${meta.files.map((f) => `- ${f}`).join('\n')}\n（工作目录：${meta.workdir ?? '当前目录'}；请用你的文件读取工具直接读，不要只凭题面推测。）`)
       : '（无）',
     '',
     '【本轮要求】',
@@ -818,6 +860,8 @@ function laterRoundPrompt(meta, doctor, rounds, roundNo, focus, config) {
     '',
     '【本轮要求】',
   ]
+  const attachments = inlineAttachments(meta, doctor)
+  if (attachments !== '') parts.push('', '【附件内容（内联，无需工具）】', attachments)
   if (converge) {
     parts.push(
       '1. 给出你的最终立场（3–5 句）；',
@@ -880,6 +924,8 @@ function relayPrompt(meta, doctor, rounds, fromName, sourceRound, speechText, fo
     '4. 400–800 字。',
   ]
   if (focus?.trim()) parts.push('', '【主持人附加焦点】', focus.trim())
+  const attachments = inlineAttachments(meta, doctor)
+  if (attachments !== '') parts.push('', '【附件内容（内联，无需工具）】', attachments)
   return parts.join('\n')
 }
 
@@ -1520,6 +1566,9 @@ async function actionOpen(args, ctx, config, exec) {
       command: d.command,
       args: d.args,
       timeoutSeconds: d.timeoutSeconds,
+      ...(d.streamJson === true ? { streamJson: true } : {}),
+      ...(d.inlineFiles === true ? { inlineFiles: true } : {}),
+      ...(d.env && typeof d.env === 'object' ? { env: d.env } : {}),
     })),
   }
   saveMeta(dir, meta)
